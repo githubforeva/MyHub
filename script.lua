@@ -159,19 +159,17 @@ local function doRejoin()
         if queue_on_teleport then queue_on_teleport(code)
         elseif syn and syn.queue_on_teleport then syn.queue_on_teleport(code) end
     end)
-    local ok = false
-    if PRIVATE_PLACE_ID ~= 0 and PRIVATE_SERVER_CODE ~= "" then
-        ok = pcall(function()
-            TPS:TeleportToPrivateServer(PRIVATE_PLACE_ID, PRIVATE_SERVER_CODE, {player})
-        end)
-    end
-    if not ok then
-        task.delay(2, function()
-            if isRejoining then
-                isRejoining = false
-                doRejoin()
-            end
-        end)
+
+    local ok, err = pcall(function()
+        TPS:TeleportToPrivateServer(PRIVATE_PLACE_ID, PRIVATE_SERVER_CODE, {player})
+    end)
+
+    if ok then
+        status.Text = "Teleporting..."
+    else
+        status.Text = "TP error: " .. tostring(err)
+        warn("Teleport error:", err)
+        isRejoining = false
     end
 end
 -- OPTIMIZE
