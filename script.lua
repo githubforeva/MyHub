@@ -165,8 +165,13 @@ local function doRejoin()
             TPS:TeleportToPrivateServer(PRIVATE_PLACE_ID, PRIVATE_SERVER_CODE, {player})
         end)
     end
-    if not ok and PRIVATE_PLACE_ID ~= 0 then
-        pcall(function() TPS:Teleport(PRIVATE_PLACE_ID, player) end)
+    if not ok then
+        task.delay(2, function()
+            if isRejoining then
+                isRejoining = false
+                doRejoin()
+            end
+        end)
     end
 end
 -- OPTIMIZE
