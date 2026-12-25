@@ -1,12 +1,11 @@
 -- ============================================================
---  GILGAMESH HUB (компактный, чёрный, DeepSeek-стиль)
+--  GILGAMESH HUB v3 (авто-JobId, компактный GUI)
 -- ============================================================
 local FORCE_COMBAT   = false
 local FORCE_BAG      = false
 local FORCE_OPTIMIZE = false
 
-local PRIVATE_PLACE_ID    = 13621938427
-local PRIVATE_SERVER_CODE = "ae4a453c65886243894d6a14556187fd"
+local PRIVATE_PLACE_ID = 13621938427
 local SCRIPT_URL = "https://raw.githubusercontent.com/githubforeva/MyHub/refs/heads/main/script.lua"
 
 local Players = game:GetService("Players")
@@ -31,6 +30,7 @@ local CONFIG_FILE = "gilgamesh_config.json"
 local combat, bag, optimizeOn = false, false, false
 local lastAFK, lastRejoin, lastTick = os.clock(), os.clock(), os.clock()
 local isRejoining, running = false, true
+local SAVED_JOB = ""
 
 -- CONFIG
 local hasWrite = false
@@ -42,6 +42,7 @@ local function saveCfg()
         distance=distance, delayR=delayR, freezeTime=freezeTime,
         resetTime=resetTime, minRingTime=minRingTime,
         AFK_INTERVAL=AFK_INTERVAL, REJOIN_INTERVAL=REJOIN_INTERVAL,
+        job = SAVED_JOB,
     }
     if hasWrite then pcall(function()
         writefile(CONFIG_FILE, game:GetService("HttpService"):JSONEncode(d))
@@ -67,6 +68,7 @@ local function loadCfg()
         minRingTime = d.minRingTime or minRingTime
         AFK_INTERVAL = d.AFK_INTERVAL or AFK_INTERVAL
         REJOIN_INTERVAL = d.REJOIN_INTERVAL or REJOIN_INTERVAL
+        SAVED_JOB = d.job or SAVED_JOB
     end
     if FORCE_COMBAT then combat, bag = true, false end
     if FORCE_BAG then combat, bag = false, true end
@@ -154,22 +156,28 @@ local function doRejoin()
     if isRejoining then return end
     isRejoining = true
     saveCfg()
+
     pcall(function()
         local code = string.format('loadstring(game:HttpGet("%s", true))()', SCRIPT_URL)
         if queue_on_teleport then queue_on_teleport(code)
         elseif syn and syn.queue_on_teleport then syn.queue_on_teleport(code) end
     end)
 
-    local ok, err = pcall(function()
-        TPS:TeleportToPrivateServer(PRIVATE_PLACE_ID, PRIVATE_SERVER_CODE, {player})
-    end)
+    local targetJob = SAVED_JOB ~= "" and SAVED_JOB or game.JobId
 
-    if ok then
-        status.Text = "Teleporting..."
+    if targetJob == game.JobId then
+        pcall(function()
+            TPS:Teleport(game.PlaceId, player)
+        end)
     else
-        status.Text = "TP error: " .. tostring(err)
-        warn("Teleport error:", err)
-        isRejoining = false
+        local ok = pcall(function()
+            TPS:TeleportToPlaceInstance(game.PlaceId, targetJob, player)
+        end)
+        if not ok then
+            pcall(function()
+                player:Kick("Rejoin: server unavailable")
+            end)
+        end
     end
 end
 -- OPTIMIZE
@@ -294,7 +302,7 @@ end
 
 loadCfg()
 
--- GUI: GILGAMESH HUB
+-- GUI
 local gui = Instance.new("ScreenGui")
 gui.Name = "GilgameshHub"; gui.ResetOnSpawn = false
 gui.Parent = player:WaitForChild("PlayerGui")
@@ -363,7 +371,6 @@ local function mkBtn(txt, h, col)
     b.TextTruncate = Enum.TextTruncate.AtEnd
     b.Parent = body
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
-    -- анимация при нажатии
     b.Activated:Connect(function()
         local orig = b.BackgroundColor3
         b.BackgroundColor3 = Color3.fromRGB(90, 90, 110)
@@ -372,7 +379,6 @@ local function mkBtn(txt, h, col)
     return b
 end
 
--- Вкладки
 local tabRow = Instance.new("Frame")
 tabRow.Size = UDim2.new(1, 0, 0, 22)
 tabRow.BackgroundTransparency = 1
@@ -398,24 +404,16 @@ local tab2 = mkTab("CFG", 62)
 local tab3 = mkTab("OPT", 124)
 
 local page1 = Instance.new("Frame")
-page1.Size = UDim2.new(1, 0, 0, 0)
-page1.Position = UDim2.fromOffset(0, 26)
-page1.BackgroundTransparency = 1
-page1.Parent = body
+page1.Size = UDim2.new(1, 0, 0, 0); page1.Position = UDim2.fromOffset(0, 26)
+page1.BackgroundTransparency = 1; page1.Parent = body
 
 local page2 = Instance.new("Frame")
-page2.Size = UDim2.new(1, 0, 0, 0)
-page2.Position = UDim2.fromOffset(0, 26)
-page2.BackgroundTransparency = 1
-page2.Visible = false
-page2.Parent = body
+page2.Size = UDim2.new(1, 0, 0, 0); page2.Position = UDim2.fromOffset(0, 26)
+page2.BackgroundTransparency = 1; page2.Visible = false; page2.Parent = body
 
 local page3 = Instance.new("Frame")
-page3.Size = UDim2.new(1, 0, 0, 0)
-page3.Position = UDim2.fromOffset(0, 26)
-page3.BackgroundTransparency = 1
-page3.Visible = false
-page3.Parent = body
+page3.Size = UDim2.new(1, 0, 0, 0); page3.Position = UDim2.fromOffset(0, 26)
+page3.BackgroundTransparency = 1; page3.Visible = false; page3.Parent = body
 
 local function field(parent, label, val, y, minv, maxv, setter)
     local l = Instance.new("TextLabel")
@@ -441,7 +439,6 @@ local function field(parent, label, val, y, minv, maxv, setter)
     return b
 end
 
--- MAIN page
 local cb = mkBtn("COMBAT: OFF", 22, RED); cb.Parent = page1; cb.Position = UDim2.fromOffset(0, 0)
 local bb = mkBtn("PUNCHING BAG: OFF", 22, RED); bb.Parent = page1; bb.Position = UDim2.fromOffset(0, 26)
 local rj = mkBtn("REJOIN NOW", 22, BLUE); rj.Parent = page1; rj.Position = UDim2.fromOffset(0, 52)
@@ -452,7 +449,6 @@ status.TextColor3 = Color3.fromRGB(140, 140, 155)
 status.Font = Enum.Font.GothamMedium; status.TextSize = 8; status.Parent = page1
 page1.Size = UDim2.fromOffset(180, 94)
 
--- CFG page
 field(page2, "Distance", distance, 0, 0.5, 30, function(v) distance = v end)
 field(page2, "Delay R", delayR, 20, 0.01, 30, function(v) delayR = v end)
 field(page2, "Freeze", freezeTime, 40, 0, 60, function(v) freezeTime = v end)
@@ -462,18 +458,14 @@ field(page2, "AFK", AFK_INTERVAL, 100, 30, 3600, function(v) AFK_INTERVAL = v en
 field(page2, "Rejoin", REJOIN_INTERVAL, 120, 60, 7200, function(v) REJOIN_INTERVAL = v end)
 page2.Size = UDim2.fromOffset(180, 140)
 
--- OPT page
 local optBtn = mkBtn("SLEEP OPTIMIZE: OFF", 22, RED); optBtn.Parent = page3; optBtn.Position = UDim2.fromOffset(0, 0)
 page3.Size = UDim2.fromOffset(180, 26)
 
 local function showPage(n)
-    page1.Visible = n == 1
-    page2.Visible = n == 2
-    page3.Visible = n == 3
+    page1.Visible = n == 1; page2.Visible = n == 2; page3.Visible = n == 3
     local h = (n == 1 and 94) or (n == 2 and 140) or 26
     main.Size = UDim2.fromOffset(190, 34 + 26 + h + 8)
 end
-
 tab1.Activated:Connect(function() showPage(1) end)
 tab2.Activated:Connect(function() showPage(2) end)
 tab3.Activated:Connect(function() showPage(3) end)
@@ -507,7 +499,6 @@ optBtn.Activated:Connect(function()
 end)
 rj.Activated:Connect(function() doRejoin() end)
 
--- Drag
 local drag, start, origin
 head.InputBegan:Connect(function(i)
     if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
@@ -529,7 +520,6 @@ paint(optBtn, "SLEEP OPTIMIZE", optimizeOn)
 if optimizeOn then optOn() end
 showPage(1)
 
--- INPUT UNLOCK
 local function clearLocks()
     pcall(function() CAS:UnbindAction("Movement") end)
     pcall(function() CAS:UnbindAction("Jump") end)
@@ -556,13 +546,18 @@ local function tryUnlock(now)
     end
 end
 
--- LOOPS
 task.spawn(function()
+    local lastJobSave = os.clock()
     while running do
         task.wait(1)
         local now = os.clock()
         if now - lastAFK >= AFK_INTERVAL then lastAFK = now; doAFK() end
         if now - lastRejoin >= REJOIN_INTERVAL then lastRejoin = now; doRejoin() end
+        if now - lastJobSave >= 30 then
+            lastJobSave = now
+            SAVED_JOB = game.JobId
+            saveCfg()
+        end
     end
 end)
 
