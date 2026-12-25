@@ -159,26 +159,28 @@ local function doRejoin()
 
     pcall(function()
         local code = string.format('loadstring(game:HttpGet("%s", true))()', SCRIPT_URL)
-        if queue_on_teleport then queue_on_teleport(code)
-        elseif syn and syn.queue_on_teleport then syn.queue_on_teleport(code) end
+        if queue_on_teleport then
+            queue_on_teleport(code)
+        elseif syn and syn.queue_on_teleport then
+            syn.queue_on_teleport(code)
+        end
     end)
 
-    local targetJob = SAVED_JOB ~= "" and SAVED_JOB or game.JobId
-
-    if targetJob == game.JobId then
-        pcall(function()
-            TPS:Teleport(game.PlaceId, player)
-        end)
-    else
+    local targetJob = SAVED_JOB
+    if targetJob ~= "" and targetJob ~= game.JobId then
         local ok = pcall(function()
             TPS:TeleportToPlaceInstance(game.PlaceId, targetJob, player)
         end)
-        if not ok then
-            pcall(function()
-                player:Kick("Rejoin: server unavailable")
-            end)
-        end
+        if ok then return end
     end
+
+    -- Если JobId нет или не сработал — просто кикаем,
+    -- чтобы executor (Delta/Arceus X) сам перезашёл
+    task.delay(0.5, function()
+        pcall(function()
+            player:Kick("Rejoin: manual")
+        end)
+    end)
 end
 -- OPTIMIZE
 local optList, optConn = {}, nil
