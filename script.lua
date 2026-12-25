@@ -1,18 +1,18 @@
 -- ============================================================
 --  БЫСТРЫЕ НАСТРОЙКИ (МЕНЯЙ ТОЛЬКО ЗДЕСЬ)
 -- ============================================================
-local FORCE_COMBAT   = false   -- true = COMBAT включить сразу
-local FORCE_BAG      = false   -- true = PUNCHING BAG включить сразу
-local FORCE_OPTIMIZE = false   -- true = SLEEP OPTIMIZE включить сразу
+local FORCE_COMBAT   = false
+local FORCE_BAG      = false
+local FORCE_OPTIMIZE = false
 
-local PRIVATE_PLACE_ID = 13621938427
-local PRIVATE_JOB_ID   = "5d206d81-52f1-40b7-8747-94b633566ba5"
+local PRIVATE_PLACE_ID    = 13621938427
+local PRIVATE_SERVER_CODE = "6a1a91757ed0a74d93a37aff795fea1e"
 
 local REJOIN_INTERVAL = 18 * 60
 local AFK_INTERVAL    = 3 * 60
 local WATCHDOG_INTERVAL = 2
 
-local SCRIPT_URL = "https://raw.githubusercontent.com/githubforeva/MyHub/main/script.lua"
+local SCRIPT_URL = "https://raw.githubusercontent.com/githubforeva/MyHub/refs/heads/main/script.lua"
 
 -- ============================================================
 --  ДАЛЬШЕ НИЧЕГО НЕ МЕНЯЙ
@@ -24,6 +24,7 @@ local CAS = game:GetService("ContextActionService")
 local TeleportService = game:GetService("TeleportService")
 local Stats = game:GetService("Stats")
 local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
 local player = Players.LocalPlayer
 local vim = game:GetService("VirtualInputManager")
 
@@ -61,6 +62,8 @@ local function saveConfig()
         distance = distance, delayR = delayR,
         freezeTime = freezeTime, resetTime = resetTime,
         minRingTime = minRingTime,
+        AFK_INTERVAL = AFK_INTERVAL,
+        REJOIN_INTERVAL = REJOIN_INTERVAL,
     }
     if hasWrite then
         pcall(function()
@@ -90,6 +93,8 @@ local function loadConfig()
         if data.freezeTime then freezeTime = data.freezeTime end
         if data.resetTime then resetTime = data.resetTime end
         if data.minRingTime then minRingTime = data.minRingTime end
+        if data.AFK_INTERVAL then AFK_INTERVAL = data.AFK_INTERVAL end
+        if data.REJOIN_INTERVAL then REJOIN_INTERVAL = data.REJOIN_INTERVAL end
     end
     if FORCE_COMBAT then combat, bag = true, false end
     if FORCE_BAG then combat, bag = false, true end
@@ -199,15 +204,18 @@ local function doRejoin(reason)
         end
     end)
 
-    pcall(function()
-        if PRIVATE_PLACE_ID ~= 0 and PRIVATE_JOB_ID ~= "" then
-            TeleportService:TeleportToPlaceInstance(PRIVATE_PLACE_ID, PRIVATE_JOB_ID, player)
-        elseif PRIVATE_PLACE_ID ~= 0 then
+    local success = false
+    if PRIVATE_PLACE_ID ~= 0 and PRIVATE_SERVER_CODE ~= "" then
+        success = pcall(function()
+            TeleportService:TeleportToPrivateServer(
+                PRIVATE_PLACE_ID, PRIVATE_SERVER_CODE, {player})
+        end)
+    end
+    if not success and PRIVATE_PLACE_ID ~= 0 then
+        pcall(function()
             TeleportService:Teleport(PRIVATE_PLACE_ID, player)
-        else
-            TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player)
-        end
-    end)
+        end)
+    end
 end
 
 -- ================== WATCHDOG ==================
@@ -257,18 +265,15 @@ local function optimizeObject(d)
         or cls == "Highlight" then
             old.Enabled = d.Enabled
             d.Enabled = false
-        elseif cls == "Explosion" then
+        elseif cls == "Explosion" or cls == "SurfaceAppearance" then
             old = nil
             d:Destroy()
         elseif cls == "BillboardGui" or cls == "SurfaceGui" then
             old.Enabled = d.Enabled
             d.Enabled = false
         elseif cls == "Decal" or cls == "Texture" then
-            old.Texture = d.Texture
-            d.Texture = "rbxassetid://0"
-        elseif cls == "SurfaceAppearance" then
-            old.Color = d.Color
-            d.Color = Color3.new(0, 0, 0)
+            old.Transparency = d.Transparency
+            d.Transparency = 1
         elseif cls == "Sky" then
             old.SkyboxBk = d.SkyboxBk
             old.SkyboxDn = d.SkyboxDn
@@ -303,23 +308,52 @@ local function optimizeScan()
     for _, d in ipairs(workspace:GetDescendants()) do
         optimizeObject(d)
     end
-    local lighting = game:GetService("Lighting")
-    for _, d in ipairs(lighting:GetDescendants()) do
+    for _, d in ipairs(Lighting:GetDescendants()) do
         optimizeObject(d)
     end
 end
+local function optimizeOnFn()
+    if optimizeOn then return end
+    optimizeOn = true
+    pcall(function() Lighting.GlobalShadows = false end)
+    beforePing, beforeFPS = getPing(), fpsValue
+    afterTime = os.clock() + 2.5
+    optimizeScan()
+    if not optConn then
+        optConn = workspace.DescendantAdded:Connect(function(d)
+            if optimizeOn then task.defer(function() optimizeObject(d) end) end
+        end)
+    end
+    hudFrame.Visible = true
+end
 
--- HUD
+local function optimizeOffFn()
+    optimizeOn = false
+    pcall(function() Lighting.GlobalShadows = true end)
+    for d, old in pairs(optimizedList) do
+        if d and d.Parent then
+            pcall(function()
+                for k, v in pairs(old) do d[k] = v end
+            end)
+        end
+    end
+    optimizedList = {}
+    if optConn then optConn:Disconnect(); optConn = nil end
+    beforePing, beforeFPS = nil, nil
+    hudFrame.Visible = false
+end
+
+-- ================== HUD ==================
 local hudGui = Instance.new("ScreenGui")
 hudGui.Name = "OptHUD"
 hudGui.ResetOnSpawn = false
 hudGui.Parent = player:WaitForChild("PlayerGui")
 
 local hudFrame = Instance.new("Frame")
-hudFrame.Size = UDim2.fromOffset(220, 70)
-hudFrame.Position = UDim2.new(0.5, -110, 0, 8)
-hudFrame.BackgroundColor3 = Color3.fromRGB(12, 12, 15)
-hudFrame.BackgroundTransparency = 0.25
+hudFrame.Size = UDim2.fromOffset(200, 58)
+hudFrame.Position = UDim2.new(0.5, -100, 0, 8)
+hudFrame.BackgroundColor3 = Color3.fromRGB(11, 22, 44)
+hudFrame.BackgroundTransparency = 0.15
 hudFrame.BorderSizePixel = 0
 hudFrame.Visible = false
 hudFrame.Parent = hudGui
@@ -331,7 +365,7 @@ local hudLabel = Instance.new("TextLabel")
 hudLabel.Size = UDim2.new(1, -12, 1, -12)
 hudLabel.Position = UDim2.fromOffset(6, 6)
 hudLabel.BackgroundTransparency = 1
-hudLabel.TextColor3 = Color3.fromRGB(235, 235, 240)
+hudLabel.TextColor3 = Color3.fromRGB(220, 232, 255)
 hudLabel.Font = Enum.Font.GothamMedium
 hudLabel.TextSize = 11
 hudLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -372,155 +406,228 @@ local function updateHUD()
     end
 end
 
-local function optimizeOnFn()
-    if optimizeOn then return end
-    optimizeOn = true
-    beforePing, beforeFPS = getPing(), fpsValue
-    afterTime = os.clock() + 2.5
-    optimizeScan()
-    if not optConn then
-        optConn = workspace.DescendantAdded:Connect(function(d)
-            if optimizeOn then task.defer(function() optimizeObject(d) end) end
-        end)
-    end
-    hudFrame.Visible = true
-end
-
-local function optimizeOffFn()
-    optimizeOn = false
-    for d, old in pairs(optimizedList) do
-        if d and d.Parent then
-            pcall(function()
-                for k, v in pairs(old) do d[k] = v end
-            end)
-        end
-    end
-    optimizedList = {}
-    if optConn then optConn:Disconnect(); optConn = nil end
-    beforePing, beforeFPS = nil, nil
-    hudFrame.Visible = false
-end
-
 -- ================== LOAD CONFIG ==================
 loadConfig()
 
--- ================== GUI ==================
+-- ================== GUI (COMPACT DEEPSEEK STYLE) ==================
 local gui = Instance.new("ScreenGui")
-gui.Name = "RingControl"
+gui.Name = "DeepControl"
 gui.ResetOnSpawn = false
 gui.Parent = player:WaitForChild("PlayerGui")
 
-local frame = Instance.new("Frame")
-frame.Size = UDim2.fromOffset(216, 360)
-frame.Position = UDim2.new(0, 16, 0.25, 0)
-frame.BackgroundColor3 = Color3.fromRGB(12, 12, 15)
-frame.BorderSizePixel = 0
-frame.Parent = gui
-local corner = Instance.new("UICorner")
-corner.CornerRadius = UDim.new(0, 10)
-corner.Parent = frame
+local main = Instance.new("Frame")
+main.Size = UDim2.fromOffset(196, 36)
+main.Position = UDim2.new(0, 16, 0.25, 0)
+main.BackgroundColor3 = Color3.fromRGB(10, 18, 32)
+main.BorderSizePixel = 0
+main.Active = true
+main.Parent = gui
+
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0, 10)
+mainCorner.Parent = main
 
 local stroke = Instance.new("UIStroke")
-stroke.Color = Color3.fromRGB(58, 58, 65)
-stroke.Parent = frame
+stroke.Color = Color3.fromRGB(45, 90, 160)
+stroke.Thickness = 1
+stroke.Parent = main
 
-local function item(class, text, x, y, w, h)
-    local o = Instance.new(class)
-    o.Position = UDim2.fromOffset(x, y)
-    o.Size = UDim2.fromOffset(w, h)
-    o.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
-    o.BorderSizePixel = 0
-    o.TextColor3 = Color3.fromRGB(235, 235, 240)
-    o.Font = Enum.Font.GothamMedium
-    o.TextSize = 11
-    o.TextTruncate = Enum.TextTruncate.AtEnd
-    o.Text = text
-    o.Parent = frame
-    if class ~= "TextLabel" then
-        local c = Instance.new("UICorner")
-        c.CornerRadius = UDim.new(0, 5)
-        c.Parent = o
-    end
-    return o
-end
+local head = Instance.new("Frame")
+head.Size = UDim2.new(1, 0, 0, 36)
+head.BackgroundTransparency = 1
+head.Active = true
+head.Parent = main
 
-local title = item("TextLabel", "RING CONTROL", 9, 3, 130, 24)
+local logo = Instance.new("TextLabel")
+logo.Size = UDim2.fromOffset(26, 26)
+logo.Position = UDim2.fromOffset(6, 5)
+logo.BackgroundColor3 = Color3.fromRGB(33, 110, 255)
+logo.BorderSizePixel = 0
+logo.Text = "D"
+logo.TextColor3 = Color3.fromRGB(255, 255, 255)
+logo.Font = Enum.Font.GothamBold
+logo.TextSize = 15
+logo.Parent = head
+local lc = Instance.new("UICorner")
+lc.CornerRadius = UDim.new(0, 8)
+lc.Parent = logo
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.fromOffset(110, 26)
+title.Position = UDim2.fromOffset(38, 5)
 title.BackgroundTransparency = 1
+title.Text = "DEEP CONTROL"
+title.TextColor3 = Color3.fromRGB(200, 220, 255)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 11
 title.TextXAlignment = Enum.TextXAlignment.Left
-local collapse = item("TextButton", "−", 151, 4, 25, 22)
-local close = item("TextButton", "×", 181, 4, 25, 22)
+title.Parent = head
 
 local body = Instance.new("Frame")
-body.Position = UDim2.fromOffset(0, 30)
-body.Size = UDim2.fromOffset(216, 324)
+body.Position = UDim2.fromOffset(6, 36)
+body.Size = UDim2.new(1, -12, 0, 0)
 body.BackgroundTransparency = 1
-body.Parent = frame
+body.Parent = main
 
-local function control(class, text, x, y, w, h)
-    local o = item(class, text, x, y, w, h)
-    o.Parent = body
-    return o
-end
-local function section(text, y)
-    local o = control("TextLabel", text, 9, y, 198, 15)
-    o.BackgroundTransparency = 1
-    o.TextXAlignment = Enum.TextXAlignment.Left
-    o.TextColor3 = Color3.fromRGB(165, 165, 180)
+local GREEN = Color3.fromRGB(28, 110, 80)
+local RED = Color3.fromRGB(70, 40, 50)
+local BLUE = Color3.fromRGB(30, 70, 130)
+local DARK = Color3.fromRGB(20, 35, 60)
+
+local function mkBtn(text, h, color)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, 0, 0, h or 24)
+    b.BackgroundColor3 = color or DARK
+    b.BorderSizePixel = 0
+    b.Text = text
+    b.TextColor3 = Color3.fromRGB(215, 230, 255)
+    b.Font = Enum.Font.GothamMedium
+    b.TextSize = 10
+    b.TextTruncate = Enum.TextTruncate.AtEnd
+    b.Parent = body
+    local bc = Instance.new("UICorner")
+    bc.CornerRadius = UDim.new(0, 5)
+    bc.Parent = b
+    return b
 end
 
-local function toggle(text, y)
-    local o = control("TextButton", text .. ": OFF", 9, y, 198, 25)
-    o.BackgroundColor3 = Color3.fromRGB(65, 35, 39)
-    return o
+local function paint(b, name, on)
+    b.Text = name .. (on and ": ON" or ": OFF")
+    b.BackgroundColor3 = on and GREEN or RED
 end
 
-local function field(text, y, value, min, max, setter)
-    local l = control("TextLabel", text, 9, y, 125, 21)
-    l.BackgroundTransparency = 1
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    local b = control("TextBox", tostring(value), 139, y, 68, 21)
-    b.ClearTextOnFocus = false
-    b.FocusLost:Connect(function()
-        local n = tonumber(b.Text)
+local section1 = mkBtn("▼ ACCOUNT 1", 22, BLUE)
+local content1 = Instance.new("Frame")
+content1.Size = UDim2.new(1, 0, 0, 0)
+content1.BackgroundTransparency = 1
+content1.Parent = body
+
+local section2 = mkBtn("▼ ACCOUNT 2", 22, BLUE)
+local content2 = Instance.new("Frame")
+content2.Size = UDim2.new(1, 0, 0, 0)
+content2.BackgroundTransparency = 1
+content2.Parent = body
+
+local section3 = mkBtn("▼ RESET", 22, BLUE)
+local content3 = Instance.new("Frame")
+content3.Size = UDim2.new(1, 0, 0, 0)
+content3.BackgroundTransparency = 1
+content3.Parent = body
+
+local section4 = mkBtn("▼ OPTIMIZE", 22, BLUE)
+local content4 = Instance.new("Frame")
+content4.Size = UDim2.new(1, 0, 0, 0)
+content4.BackgroundTransparency = 1
+content4.Parent = body
+
+local function addField(parent, labelText, value, y, minv, maxv, setter)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.fromOffset(95, 20)
+    lbl.Position = UDim2.fromOffset(0, y)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = labelText
+    lbl.TextColor3 = Color3.fromRGB(150, 180, 220)
+    lbl.Font = Enum.Font.GothamMedium
+    lbl.TextSize = 9
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = parent
+
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.fromOffset(60, 20)
+    box.Position = UDim2.fromOffset(100, y)
+    box.BackgroundColor3 = DARK
+    box.BorderSizePixel = 0
+    box.Text = tostring(value)
+    box.TextColor3 = Color3.fromRGB(220, 232, 255)
+    box.Font = Enum.Font.GothamMedium
+    box.TextSize = 9
+    box.ClearTextOnFocus = false
+    box.Parent = parent
+    local bc = Instance.new("UICorner")
+    bc.CornerRadius = UDim.new(0, 5)
+    bc.Parent = box
+
+    box.FocusLost:Connect(function()
+        local n = tonumber(box.Text)
         if n and n == n then
-            value = math.clamp(n, min, max)
+            value = math.clamp(n, minv, maxv)
             setter(value)
             saveConfig()
         end
-        b.Text = tostring(value)
+        box.Text = tostring(value)
+    end)
+    return box
+end
+
+local cb = mkBtn("COMBAT: OFF", 22, RED)
+cb.Parent = content1
+cb.Position = UDim2.fromOffset(0, 2)
+cb.Size = UDim2.fromOffset(182, 22)
+addField(content1, "R distance (st)", distance, 28, 0.5, 30, function(v) distance = v end)
+addField(content1, "R delay (sec)", delayR, 50, 0.01, 30, function(v) delayR = v end)
+content1.Size = UDim2.fromOffset(182, 74)
+
+local bb = mkBtn("PUNCHING BAG: OFF", 22, RED)
+bb.Parent = content2
+bb.Position = UDim2.fromOffset(0, 2)
+bb.Size = UDim2.fromOffset(182, 22)
+addField(content2, "Freeze (sec)", freezeTime, 28, 0, 60, function(v) freezeTime = v end)
+addField(content2, "Bag reset (sec)", resetTime, 50, 1, 3600, function(v) resetTime = v end)
+content2.Size = UDim2.fromOffset(182, 74)
+
+addField(content3, "Min ring (sec)", minRingTime, 4, 0, 300, function(v) minRingTime = v end)
+addField(content3, "AFK interval (s)", AFK_INTERVAL, 26, 30, 3600, function(v) AFK_INTERVAL = v end)
+addField(content3, "Rejoin (sec)", REJOIN_INTERVAL, 48, 60, 7200, function(v) REJOIN_INTERVAL = v end)
+content3.Size = UDim2.fromOffset(182, 72)
+
+local optBtn = mkBtn("SLEEP OPTIMIZE: OFF", 22, RED)
+optBtn.Parent = content4
+optBtn.Position = UDim2.fromOffset(0, 2)
+optBtn.Size = UDim2.fromOffset(182, 22)
+local rejoinBtn = mkBtn("REJOIN NOW", 22, BLUE)
+rejoinBtn.Parent = content4
+rejoinBtn.Position = UDim2.fromOffset(0, 28)
+rejoinBtn.Size = UDim2.fromOffset(182, 22)
+
+local status = Instance.new("TextLabel")
+status.Size = UDim2.fromOffset(182, 16)
+status.Position = UDim2.fromOffset(0, 54)
+status.BackgroundTransparency = 1
+status.Text = "Ready"
+status.TextColor3 = Color3.fromRGB(140, 170, 210)
+status.Font = Enum.Font.GothamMedium
+status.TextSize = 9
+status.Parent = content4
+content4.Size = UDim2.fromOffset(182, 72)
+
+local layoutY = 0
+section1.Position = UDim2.fromOffset(0, layoutY); layoutY = layoutY + 24
+content1.Position = UDim2.fromOffset(0, layoutY); layoutY = layoutY + 74
+section2.Position = UDim2.fromOffset(0, layoutY); layoutY = layoutY + 24
+content2.Position = UDim2.fromOffset(0, layoutY); layoutY = layoutY + 74
+section3.Position = UDim2.fromOffset(0, layoutY); layoutY = layoutY + 24
+content3.Position = UDim2.fromOffset(0, layoutY); layoutY = layoutY + 72
+section4.Position = UDim2.fromOffset(0, layoutY); layoutY = layoutY + 24
+content4.Position = UDim2.fromOffset(0, layoutY); layoutY = layoutY + 72
+
+local function toggleSection(secBtn, content)
+    secBtn.Activated:Connect(function()
+        content.Visible = not content.Visible
+        secBtn.Text = (content.Visible and "▼ " or "▶ ") .. string.gsub(secBtn.Text, "^[▼▶] ", "")
+        local totalY = 0
+        for _, child in ipairs(body:GetChildren()) do
+            if (child:IsA("TextButton") or child:IsA("Frame")) and child.Visible then
+                totalY = totalY + child.Size.Y.Offset + 2
+            end
+        end
+        main.Size = UDim2.fromOffset(196, 36 + totalY + 10)
     end)
 end
 
-section("ACCOUNT 1", 0)
-local cb = toggle("COMBAT", 16)
-field("R distance (studs)", 43, distance, 0.5, 30, function(v) distance = v end)
-field("R delay (sec)", 65, delayR, 0.01, 30, function(v) delayR = v end)
-
-section("ACCOUNT 2", 90)
-local bb = toggle("PUNCHING BAG", 106)
-field("Entry freeze (sec)", 133, freezeTime, 0, 60, function(v) freezeTime = v end)
-field("Bag reset (sec)", 155, resetTime, 1, 3600, function(v) resetTime = v end)
-
-section("RESET", 180)
-field("Min ring time (sec)", 196, minRingTime, 0, 300, function(v) minRingTime = v end)
-
-section("OPTIMIZE", 220)
-local optBtn = control("TextButton", "SLEEP OPTIMIZE: OFF", 9, 236, 198, 25)
-optBtn.BackgroundColor3 = Color3.fromRGB(65, 35, 39)
-
-local rejoinBtn = control("TextButton", "REJOIN NOW", 9, 266, 198, 25)
-rejoinBtn.BackgroundColor3 = Color3.fromRGB(40, 70, 110)
-
-local status = control("TextLabel", "Ready", 9, 294, 198, 20)
-status.BackgroundTransparency = 1
-status.TextSize = 10
-
-local green = Color3.fromRGB(28, 95, 66)
-local red = Color3.fromRGB(65, 35, 39)
-local function paint(b, name, on)
-    b.Text = name .. (on and ": ON" or ": OFF")
-    b.BackgroundColor3 = on and green or red
-end
+toggleSection(section1, content1)
+toggleSection(section2, content2)
+toggleSection(section3, content3)
+toggleSection(section4, content4)
 
 local frozen, oldAnchor, untilTime = nil, false, 0
 local function release()
@@ -554,8 +661,7 @@ end)
 
 optBtn.Activated:Connect(function()
     if optimizeOn then optimizeOffFn() else optimizeOnFn() end
-    optBtn.Text = "SLEEP OPTIMIZE: " .. (optimizeOn and "ON" or "OFF")
-    optBtn.BackgroundColor3 = optimizeOn and green or red
+    paint(optBtn, "SLEEP OPTIMIZE", optimizeOn)
     saveConfig()
 end)
 
@@ -563,19 +669,11 @@ rejoinBtn.Activated:Connect(function()
     doRejoin("manual")
 end)
 
-local collapsed = false
-collapse.Activated:Connect(function()
-    collapsed = not collapsed
-    body.Visible = not collapsed
-    frame.Size = UDim2.fromOffset(216, collapsed and 30 or 360)
-    collapse.Text = collapsed and "+" or "−"
-end)
-
 local drag, start, origin
-title.InputBegan:Connect(function(i)
+head.InputBegan:Connect(function(i)
     if i.UserInputType == Enum.UserInputType.Touch
     or i.UserInputType == Enum.UserInputType.MouseButton1 then
-        drag, start, origin = i, i.Position, frame.Position
+        drag, start, origin = i, i.Position, main.Position
     end
 end)
 UIS.InputChanged:Connect(function(i)
@@ -583,7 +681,7 @@ UIS.InputChanged:Connect(function(i)
         (drag.UserInputType == Enum.UserInputType.MouseButton1
         and i.UserInputType == Enum.UserInputType.MouseMovement)) then
         local d = i.Position - start
-        frame.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X,
+        main.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X,
             origin.Y.Scale, origin.Y.Offset + d.Y)
     end
 end)
@@ -591,19 +689,21 @@ UIS.InputEnded:Connect(function(i)
     if i == drag then drag = nil end
 end)
 
-close.Activated:Connect(function()
-    running, combat, bag = false, false, false
-    release()
-    if optimizeOn then optimizeOffFn() end
-    gui:Destroy()
-    hudGui:Destroy()
-end)
-
 paint(cb, "COMBAT", combat)
 paint(bb, "PUNCHING BAG", bag)
+paint(optBtn, "SLEEP OPTIMIZE", optimizeOn)
 if optimizeOn then optimizeOnFn() end
-optBtn.Text = "SLEEP OPTIMIZE: " .. (optimizeOn and "ON" or "OFF")
-optBtn.BackgroundColor3 = optimizeOn and green or red
+
+local function recalc()
+    local totalY = 0
+    for _, child in ipairs(body:GetChildren()) do
+        if (child:IsA("TextButton") or child:IsA("Frame")) and child.Visible then
+            totalY = totalY + child.Size.Y.Offset + 2
+        end
+    end
+    main.Size = UDim2.fromOffset(196, 36 + totalY + 8)
+end
+recalc()
 
 -- ================== INPUT UNLOCK ==================
 local function clearInputLocks()
