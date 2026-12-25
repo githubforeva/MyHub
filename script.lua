@@ -156,7 +156,9 @@ local function doRejoin()
     if isRejoining then return end
     isRejoining = true
     saveCfg()
+    status.Text = "Rejoining..."
 
+    -- 1. Сохранить скрипт для автозапуска после телепорта
     pcall(function()
         local code = string.format('loadstring(game:HttpGet("%s", true))()', SCRIPT_URL)
         if queue_on_teleport then
@@ -166,6 +168,14 @@ local function doRejoin()
         end
     end)
 
+    local kicked = false
+    local function tryKick(reason)
+        if kicked then return end
+        kicked = true
+        pcall(function() player:Kick("Rejoin: " .. tostring(reason)) end)
+    end
+
+    -- 2. Попытка вернуться на сохранённый JobId
     local targetJob = SAVED_JOB
     if targetJob ~= "" and targetJob ~= game.JobId then
         local ok = pcall(function()
@@ -174,12 +184,20 @@ local function doRejoin()
         if ok then return end
     end
 
-    -- Если JobId нет или не сработал — просто кикаем,
-    -- чтобы executor (Delta/Arceus X) сам перезашёл
-    task.delay(0.5, function()
-        pcall(function()
-            player:Kick("Rejoin: manual")
+    -- 3. Обычный телепорт (на другой сервер этой же игры)
+    local ok2 = pcall(function()
+        TPS:Teleport(game.PlaceId, player)
+    end)
+    if ok2 then
+        task.delay(2, function()
+            if isRejoining then tryKick("teleport timeout") end
         end)
+        return
+    end
+
+    -- 4. Крайний вариант — Kick, чтобы executor перезашёл
+    task.delay(0.5, function()
+        tryKick("fallback kick")
     end)
 end
 -- OPTIMIZE
